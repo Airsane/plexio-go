@@ -42,7 +42,12 @@ func (c *Client) request(ctx context.Context, base string, path string, token st
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, http.ErrHandlerTimeout) {
 			return ErrTimeout
 		}
-		return ErrUnavailable
+		// url.Error embeds the request URL, which carries the Plex token: keep only the cause.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {

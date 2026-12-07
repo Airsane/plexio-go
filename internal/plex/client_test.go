@@ -2,8 +2,10 @@ package plex
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -37,4 +39,20 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
+}
+
+func TestRequestErrorKeepsCauseWithoutToken(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer server.Close()
+	client := NewClient(time.Second, "")
+	err := client.Check(context.Background(), server.URL, "secret-token")
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("error = %v, want ErrUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("error %q does not include the TLS cause", err)
+	}
+	if strings.Contains(err.Error(), "secret-token") {
+		t.Fatalf("error %q leaks the token", err)
+	}
 }
