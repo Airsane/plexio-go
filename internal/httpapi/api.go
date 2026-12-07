@@ -251,14 +251,21 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 200, stremio.StreamsResponse{Streams: []stremio.Stream{}})
 				return
 			}
-			episodeGUID, e := a.episodeGUID(r.Context(), cfg, guid, season, episode)
-			if e != nil {
-				a.plexError(w, e)
-				return
-			}
-			if episodeGUID == "" {
-				writeJSON(w, 200, stremio.StreamsResponse{Streams: []stremio.Stream{}})
-				return
+			// Finding an episode lists the whole show, so remember the result per server.
+			episodeKey := "episode:" + cfg.DiscoveryURL + ":" + id
+			episodeGUID, hit, _ := a.Cache.Get(r.Context(), episodeKey)
+			if !hit {
+				var e error
+				episodeGUID, e = a.episodeGUID(r.Context(), cfg, guid, season, episode)
+				if e != nil {
+					a.plexError(w, e)
+					return
+				}
+				if episodeGUID == "" {
+					writeJSON(w, 200, stremio.StreamsResponse{Streams: []stremio.Stream{}})
+					return
+				}
+				_ = a.Cache.Set(r.Context(), episodeKey, episodeGUID)
 			}
 			guid = episodeGUID
 		}

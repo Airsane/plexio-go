@@ -108,3 +108,31 @@ func (episodeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
+
+func TestStreamCachesIMDBEpisodeLookup(t *testing.T) {
+	api := testAPI()
+	leaves := 0
+	api.Plex.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/library/metadata/1/allLeaves" {
+			leaves++
+		}
+		return episodeTransport{}.RoundTrip(r)
+	})
+	cfg := config.AddonConfig{AccessToken: "token", DiscoveryURL: "http://plex.test", StreamingURL: "http://plex.test", ServerName: "Home"}
+	raw, _ := json.Marshal(cfg)
+	path := "/install/" + base64.RawURLEncoding.EncodeToString(raw) + "/stream/series/tt1234567:1:2.json"
+	for i := 0; i < 2; i++ {
+		r := httptest.NewRecorder()
+		api.Handler("").ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, nil))
+		if !strings.Contains(r.Body.String(), "/library/parts/12/file.mkv") {
+			t.Fatalf("request %d: %s", i, r.Body.String())
+		}
+	}
+	if leaves != 1 {
+		t.Fatalf("allLeaves fetched %d times, want 1", leaves)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
