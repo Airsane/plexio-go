@@ -136,3 +136,28 @@ func TestStreamCachesIMDBEpisodeLookup(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestManifestAcceptsURLSafeConfigWithNonASCII(t *testing.T) {
+	// An "o" before a Czech letter (e.g. "oř") can encode to "/" in standard base64, splitting the path.
+	var raw []byte
+	for i := 0; i < 16 && raw == nil; i++ {
+		cfg := config.AddonConfig{AccessToken: "token", DiscoveryURL: "http://plex.test", StreamingURL: "http://plex.test", ServerName: "Holík " + strings.Repeat(" ", i) + "oř", Sections: []config.PlexSection{{Key: "2", Title: "Seriály", Type: "show"}}}
+		b, _ := json.Marshal(cfg)
+		if strings.Contains(base64.StdEncoding.EncodeToString(b), "/") {
+			raw = b
+		}
+	}
+	if raw == nil {
+		t.Fatal("no fixture produces a slash in standard base64")
+	}
+	r := httptest.NewRecorder()
+	testAPI().Handler("").ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/install/"+base64.RawURLEncoding.EncodeToString(raw)+"/manifest.json", nil))
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "Holík") {
+		t.Fatalf("url-safe manifest=%d %s", r.Code, r.Body.String())
+	}
+	r = httptest.NewRecorder()
+	testAPI().Handler("").ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/install/"+base64.StdEncoding.EncodeToString(raw)+"/manifest.json", nil))
+	if r.Code == http.StatusOK {
+		t.Fatalf("standard base64 with a slash unexpectedly worked; the frontend change would be unnecessary")
+	}
+}

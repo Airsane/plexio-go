@@ -49,7 +49,11 @@ const ConfigurationForm: FC<Props> = ({ servers }) => {
       sections.find((s) => s.key === item.key),
     );
 
-    const encodedConfiguration = base64_encode(JSON.stringify(configuration));
+    // URL-safe: standard base64 can contain "/", which would split the addon path.
+    const encodedConfiguration = base64_encode(
+      JSON.stringify(configuration),
+      true,
+    );
     const addonUrl = `${window.location.origin}/${uuidv4()}/${encodedConfiguration}/manifest.json`;
 
     if (event.nativeEvent.submitter.name === 'clipboard') {
