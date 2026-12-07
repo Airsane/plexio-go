@@ -69,3 +69,42 @@ func (fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
+
+func TestStreamResolvesIMDBEpisodeID(t *testing.T) {
+	api := testAPI()
+	api.Plex.HTTP.Transport = episodeTransport{}
+	cfg := config.AddonConfig{AccessToken: "token", DiscoveryURL: "http://plex.test", StreamingURL: "http://plex.test", ServerName: "Home", Sections: []config.PlexSection{{Key: "2", Title: "Seriály", Type: "show"}}}
+	raw, _ := json.Marshal(cfg)
+	encoded := base64.RawURLEncoding.EncodeToString(raw)
+	r := httptest.NewRecorder()
+	api.Handler("").ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/install/"+encoded+"/stream/series/tt1234567:1:2.json", nil))
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "/library/parts/12/file.mkv") || strings.Contains(r.Body.String(), "/library/parts/11/") {
+		t.Fatalf("stream=%d %s", r.Code, r.Body.String())
+	}
+}
+
+type episodeTransport struct{}
+
+func (episodeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	body := `{"MediaContainer":{"Metadata":[]}}`
+	switch r.URL.Path {
+	case "/library/metadata/matches":
+		if r.URL.Query().Get("title") == "imdb-tt1234567" {
+			body = `{"MediaContainer":{"Metadata":[{"guid":"plex://show/1"}]}}`
+		}
+	case "/library/all":
+		switch r.URL.Query().Get("guid") {
+		case "plex://show/1":
+			body = `{"MediaContainer":{"Metadata":[{"guid":"plex://show/1","type":"show","ratingKey":"1"}]}}`
+		case "plex://episode/2":
+			body = `{"MediaContainer":{"Metadata":[{"guid":"plex://episode/2","type":"episode","ratingKey":"12"}]}}`
+		}
+	case "/library/metadata/1":
+		body = `{"MediaContainer":{"Metadata":[{"guid":"plex://show/1","type":"show","title":"Výměna manželek","ratingKey":"1","key":"/library/metadata/1/children"}]}}`
+	case "/library/metadata/1/allLeaves":
+		body = `{"MediaContainer":{"Metadata":[{"guid":"plex://episode/1","type":"episode","ratingKey":"11","index":1,"parentIndex":1},{"guid":"plex://episode/2","type":"episode","ratingKey":"12","index":2,"parentIndex":1}]}}`
+	case "/library/metadata/12":
+		body = `{"MediaContainer":{"Metadata":[{"guid":"plex://episode/2","type":"episode","key":"/library/metadata/12","ratingKey":"12","Media":[{"videoResolution":"1080","Part":[{"key":"/library/parts/12/file.mkv","file":"/data/s01e02.mkv"}]}]}]}}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}

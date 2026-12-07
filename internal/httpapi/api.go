@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/Airsane/plexio-go/internal/cache"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 )
@@ -219,25 +221,46 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if strings.HasPrefix(id, "tt") {
+		// Series episodes arrive from Cinemeta as "tt1234567:<season>:<episode>".
+		idParts := strings.Split(id, ":")
+		imdb := idParts[0]
 		mediaType := "movie"
 		if parts[3] == "series" {
 			mediaType = "show"
 		}
-		cached, hit, _ := a.Cache.Get(r.Context(), id)
+		cached, hit, _ := a.Cache.Get(r.Context(), imdb)
 		if hit {
 			guid = cached
 		} else {
-			match, e := a.Plex.MatchIMDB(r.Context(), id, mediaType, cfg.AccessToken)
+			match, e := a.Plex.MatchIMDB(r.Context(), imdb, mediaType, cfg.AccessToken)
 			if e != nil {
 				a.plexError(w, e)
 				return
 			}
 			if match == "" {
-				writeJSON(w, 200, stremio.StreamsResponse{})
+				writeJSON(w, 200, stremio.StreamsResponse{Streams: []stremio.Stream{}})
 				return
 			}
 			guid = match
-			_ = a.Cache.Set(r.Context(), id, guid)
+			_ = a.Cache.Set(r.Context(), imdb, guid)
+		}
+		if parts[3] == "series" && len(idParts) == 3 {
+			season, e1 := strconv.Atoi(idParts[1])
+			episode, e2 := strconv.Atoi(idParts[2])
+			if e1 != nil || e2 != nil {
+				writeJSON(w, 200, stremio.StreamsResponse{Streams: []stremio.Stream{}})
+				return
+			}
+			episodeGUID, e := a.episodeGUID(r.Context(), cfg, guid, season, episode)
+			if e != nil {
+				a.plexError(w, e)
+				return
+			}
+			if episodeGUID == "" {
+				writeJSON(w, 200, stremio.StreamsResponse{Streams: []stremio.Stream{}})
+				return
+			}
+			guid = episodeGUID
 		}
 	}
 	items, err := a.Plex.MediaByGUID(r.Context(), cfg.DiscoveryURL, cfg.AccessToken, guid, false)
@@ -250,6 +273,24 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 		out.Streams = append(out.Streams, stremio.Streams(m, cfg)...)
 	}
 	writeJSON(w, 200, out)
+}
+
+// episodeGUID finds the Plex GUID of a show's episode by season and episode number.
+func (a *API) episodeGUID(ctx context.Context, cfg config.AddonConfig, showGUID string, season, episode int) (string, error) {
+	shows, err := a.Plex.MediaByGUID(ctx, cfg.DiscoveryURL, cfg.AccessToken, showGUID, true)
+	if err != nil || len(shows) == 0 {
+		return "", err
+	}
+	episodes, err := a.Plex.Episodes(ctx, cfg.DiscoveryURL, cfg.AccessToken, shows[0].Key)
+	if err != nil {
+		return "", err
+	}
+	for _, ep := range episodes {
+		if ep.ParentIndex == season && ep.Index == episode {
+			return ep.GUID, nil
+		}
+	}
+	return "", nil
 }
 func (a *API) configFromPath(raw string) (config.AddonConfig, string, bool) {
 	parts := strings.Split(strings.Trim(raw, "/"), "/")
