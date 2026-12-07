@@ -146,9 +146,9 @@ func Streams(m plex.Media, c config.AddonConfig) []Stream {
 				}
 			}
 		}
-		if c.IncludePlexTV && strings.HasPrefix(m.GUID, "plex:") {
-			out = append(out, Stream{Name: name, Description: "Open on plex.tv (external)", ExternalURL: "https://app.plex.tv/#!/provider/tv.plex.provider.metadata/details?key=/library/metadata/" + path.Base(m.GUID)})
-		}
+	}
+	if c.IncludePlexTV && strings.HasPrefix(m.GUID, "plex:") {
+		out = append(out, Stream{Name: name, Description: "Open on plex.tv (external)", ExternalURL: "https://app.plex.tv/#!/provider/tv.plex.provider.metadata/details?key=/library/metadata/" + path.Base(m.GUID)})
 	}
 	return out
 }
