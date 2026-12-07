@@ -151,9 +151,31 @@ func (a *API) meta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSuffix(strings.Join(parts[4:], "/"), ".json")
-	guid, err := stremio.IDToGUID(id)
-	if err != nil {
-		writeError(w, 404, err)
+	guid := id
+	if strings.HasPrefix(id, "plexio:") {
+		var err error
+		guid, err = stremio.IDToGUID(id)
+		if err != nil {
+			writeError(w, 404, err)
+			return
+		}
+	} else if strings.HasPrefix(id, "tt") {
+		mediaType := "movie"
+		if parts[3] == "series" {
+			mediaType = "show"
+		}
+		var err error
+		guid, err = a.Plex.MatchIMDB(r.Context(), id, mediaType, cfg.AccessToken)
+		if err != nil {
+			a.plexError(w, err)
+			return
+		}
+		if guid == "" {
+			writeError(w, 404, errors.New("media not found"))
+			return
+		}
+	} else {
+		writeError(w, 404, errors.New("invalid media id"))
 		return
 	}
 	items, err := a.Plex.MediaByGUID(r.Context(), cfg.DiscoveryURL, cfg.AccessToken, guid, true)
